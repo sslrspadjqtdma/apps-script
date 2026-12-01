@@ -5,7 +5,8 @@
  *  - GET ?action=getFeed&refresh=true : ignores cache and re-collects immediately
  *  - GET ?action=getKrQuotes     : 국내 대표주 시세 (네이버 증권 → JSON, cached 60 s)
  *  - GET ?action=getKrChart&code=005930&tf=day|week|month : 국내 종목 OHLCV (cached 5 min)
- *  - POST {email, interestIds, timeId, consent}        : subscribe (saved to the "FINPULSE 구독자" sheet)
+ *  - POST {email, interestIds, timeId, consent}        : subscribe (saved to the "FINPULSE 구독자" sheet) + 확인 메일
+ *  - Triggers sendBriefing0730/1200/1830 : 정기 브리핑 메일 (installBriefingTriggers 로 설치)
  *  - POST {action:'unsubscribe', email}                : unsubscribe
  */
 
@@ -345,7 +346,10 @@ var SUBSCRIBERS_SHEET_PROP = 'SUBSCRIBERS_SHEET_ID';
 // Leave '' to let the script create and remember its own "FINPULSE 데이터" spreadsheet.
 var APP_SPREADSHEET_ID = '1QaHM96C0uO1lPEeZrv5DcolP_6PoqF6VLFFvlFeLO-I';
 var SUBSCRIBERS_SHEET_NAME = '구독자';
-var SUBSCRIBERS_HEADER = ['이메일', '관심 분야', '관심 분야 ID', '발송 시각', '발송 시각 ID', '상태', '동의', '최초 신청', '최근 변경'];
+var SUBSCRIBERS_HEADER = ['이메일', '관심 분야', '관심 분야 ID', '발송 시각', '발송 시각 ID', '상태', '동의', '최초 신청', '최근 변경', '최근 발송'];
+// subscribe() writes columns 1–9; column 10 (최근 발송) is written only by the briefing sender.
+var SUBSCRIBER_FORM_COLUMNS = 9;
+var SUBSCRIBER_LAST_SENT_COL = 10;
 
 /**
  * POST body (JSON, sent as text/plain to avoid a CORS preflight):
@@ -372,7 +376,7 @@ function subscribe(payload) {
     var values = [data.email, data.interestLabels.join(', '), data.interestIds.join(','), data.timeLabel, data.timeId, '구독', 'Y'];
     if (row) {
       var firstAt = sheet.getRange(row, 8).getValue() || now;
-      sheet.getRange(row, 1, 1, SUBSCRIBERS_HEADER.length).setValues([values.concat([firstAt, now])]);
+      sheet.getRange(row, 1, 1, SUBSCRIBER_FORM_COLUMNS).setValues([values.concat([firstAt, now])]);
       return { status: 'success', updated: true, message: '구독 설정을 변경했습니다. 다음 ' + data.timeLabel + ' 발송부터 반영됩니다.' };
     }
     sheet.appendRow(values.concat([now, now]));
@@ -380,6 +384,10 @@ function subscribe(payload) {
   });
   // Same link the real briefing mails carry, so the page preview can show a working one.
   result.unsubscribeUrl = buildUnsubscribeUrl(data.email);
+  // Confirmation mail goes out after the sheet write; a mail failure must not undo the subscription.
+  var mail = sendWelcomeMail_(data, result.unsubscribeUrl, result.updated);
+  if (mail.sent) result.message += ' 확인 메일을 ' + data.email + '(으)로 보냈습니다.';
+  else if (mail.error) result.message += ' (확인 메일은 보내지 못했습니다: ' + mail.error + ')';
   return result;
 }
 
@@ -414,7 +422,7 @@ var UNSUBSCRIBE_SECRET_PROP = 'UNSUBSCRIBE_SECRET';
 function buildUnsubscribeUrl(email) {
   var normalized = normalizeEmail_(email);
   if (!normalized) throw new Error('올바른 이메일 주소가 아닙니다: ' + email);
-  return ScriptApp.getService().getUrl() +
+  return webAppUrl_() +
     '?action=unsubscribe&email=' + encodeURIComponent(normalized) +
     '&token=' + unsubscribeToken_(normalized);
 }
@@ -456,7 +464,7 @@ function renderUnsubscribePage_(rawEmail, token) {
   t.valid = valid;
   t.email = valid ? email : '';
   t.token = valid ? String(token) : '';
-  t.home = ScriptApp.getService().getUrl();
+  t.home = webAppUrl_();
   return t.evaluate()
     .setTitle('FINPULSE · 수신 거부')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1');
@@ -654,7 +662,11 @@ function getOrCreateSheet_(name, header) {
 }
 
 function getSubscriberSheet_() {
-  return getOrCreateSheet_(SUBSCRIBERS_SHEET_NAME, SUBSCRIBERS_HEADER);
+  var sheet = getOrCreateSheet_(SUBSCRIBERS_SHEET_NAME, SUBSCRIBERS_HEADER);
+  // Sheets created before the 최근 발송 column existed: add its header once.
+  var lastSentHeader = sheet.getRange(1, SUBSCRIBER_LAST_SENT_COL);
+  if (!lastSentHeader.getValue()) lastSentHeader.setValue(SUBSCRIBERS_HEADER[SUBSCRIBER_LAST_SENT_COL - 1]).setFontWeight('bold');
+  return sheet;
 }
 
 /* ───────────────────────── News archive (뉴스 sheet) ───────────────────────── */
@@ -727,6 +739,220 @@ function setupSubscriberSheet() {
   getSubscriberSheet_();
   getOrCreateSheet_(NEWS_SHEET_NAME, NEWS_HEADER);
   console.log('FINPULSE 데이터 시트: ' + getAppSpreadsheet_().getUrl());
+}
+
+/* ───────────────────────── Mail: 구독 확인 + 정기 브리핑 ─────────────────────────
+ * 처음 한 번, 편집기에서 installBriefingTriggers 를 실행하세요. 메일 발송 권한을 승인하고
+ * 07:30 / 12:00 / 18:30(KST, Apps Script 특성상 ±15분) 발송 트리거 3개를 설치합니다.
+ * 바로 확인하려면 sendTestBriefing 을 실행하면 스크립트 계정 주소로 브리핑이 한 통 갑니다.
+ * 발송 기록은 편집기 왼쪽 "실행" 메뉴의 로그와 구독자 시트의 '최근 발송' 열에서 볼 수 있습니다.
+ */
+
+// Public /exec URL (same as GAS_WEB_APP_URL in index.html). ScriptApp.getService().getUrl() can return the /dev
+// URL or another deployment, especially inside triggers, so mail links use this.
+var WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbxnmgwGfg2gcr3hLQwIPzsxnR1h2xnjNQZbCL-cU5u4OoP3AIBTy90R6My_SSoJuLGp/exec';
+var MAIL_SENDER_NAME = 'FINPULSE';
+// The subscribe form is public: at most one confirmation mail per address per this many seconds.
+var WELCOME_MAIL_COOLDOWN_SECONDS = 600;
+var BRIEFING_HEADLINES_PER_SECTION = 5;
+// Which news category (NEWS_CATEGORIES id) feeds each subscription interest.
+var BRIEFING_SECTIONS = {
+  macro: { newsCategory: 'macro', title: '환율 · 지수' },
+  krSemi: { newsCategory: 'domestic', title: '국내 반도체', quoteCodes: ['005930', '000660'] },
+  bigtech: { newsCategory: 'global', title: '미국 빅테크' },
+  quantum: { newsCategory: 'quantum', title: '양자컴퓨터' }
+};
+var BRIEFING_SLOT_HOURS = { '0730': [7, 30], '1200': [12, 0], '1830': [18, 30] };
+
+function webAppUrl_() {
+  return WEB_APP_URL || ScriptApp.getService().getUrl();
+}
+
+function sendBriefing0730() { sendBriefingsForSlot_('0730'); }
+function sendBriefing1200() { sendBriefingsForSlot_('1200'); }
+function sendBriefing1830() { sendBriefingsForSlot_('1830'); }
+
+/** Run once from the editor: authorises MailApp and (re)installs the three daily briefing triggers. */
+function installBriefingTriggers() {
+  var handlers = ['sendBriefing0730', 'sendBriefing1200', 'sendBriefing1830'];
+  ScriptApp.getProjectTriggers().forEach(function (trigger) {
+    if (handlers.indexOf(trigger.getHandlerFunction()) !== -1) ScriptApp.deleteTrigger(trigger);
+  });
+  Object.keys(BRIEFING_SLOT_HOURS).forEach(function (timeId) {
+    var hm = BRIEFING_SLOT_HOURS[timeId];
+    ScriptApp.newTrigger('sendBriefing' + timeId).timeBased().everyDays(1).atHour(hm[0]).nearMinute(hm[1]).inTimezone(TIME_ZONE).create();
+  });
+  console.log('브리핑 트리거 3개 설치 완료. 오늘 남은 메일 발송 한도: ' + MailApp.getRemainingDailyQuota() + '통');
+}
+
+/** Run from the editor: sends a briefing with every section to the script owner's address, right now. */
+function sendTestBriefing() {
+  var email = Session.getEffectiveUser().getEmail();
+  var feed = getNewsFeed(false);
+  sendBriefingMail_({ email: email, interestIds: Object.keys(BRIEFING_SECTIONS), timeId: '0730' }, feed, loadBriefingQuotes_());
+  console.log('테스트 브리핑을 ' + email + '(으)로 보냈습니다. 뉴스 ' + feed.news.length + '건 기준.');
+}
+
+/** Sends the confirmation mail. Never throws: returns { sent, error } so subscribe() still succeeds. */
+function sendWelcomeMail_(data, unsubscribeUrl, updated) {
+  var cache = CacheService.getScriptCache();
+  var cooldownKey = 'welcomeMail:' + data.email;
+  if (cache.get(cooldownKey)) {
+    console.log('확인 메일 생략 (최근 ' + WELCOME_MAIL_COOLDOWN_SECONDS / 60 + '분 안에 보냄): ' + data.email);
+    return { sent: false, error: '' };
+  }
+  try {
+    if (MailApp.getRemainingDailyQuota() < 1) throw new Error('오늘 메일 발송 한도를 모두 썼습니다');
+    var subject = '[FINPULSE] ' + (updated ? '브리핑 구독 설정이 변경되었습니다' : '1분 AI 브리핑 구독을 환영합니다');
+    var intro = updated
+      ? '구독 설정이 아래와 같이 변경되었습니다. 다음 발송부터 반영됩니다.'
+      : '구독이 완료되었습니다. 매일 아래 시각에 관심 분야만 담은 브리핑을 보내 드립니다.';
+    var rows = [
+      ['받는 주소', data.email],
+      ['관심 분야', data.interestLabels.join(', ')],
+      ['발송 시각', data.timeLabel + ' · 매일']
+    ];
+    var html = mailLayout_(
+      updated ? '구독 설정 변경' : '구독 완료',
+      '<p style="margin:0 0 16px;font-size:14px;line-height:1.7;color:#334155">' + esc_(intro) + '</p>' +
+      '<table role="presentation" style="width:100%;border-collapse:collapse;font-size:14px">' +
+        rows.map(function (r) {
+          return '<tr><td style="padding:8px 0;color:#64748b;width:84px;vertical-align:top">' + esc_(r[0]) + '</td>' +
+            '<td style="padding:8px 0;color:#0f172a;font-weight:600">' + esc_(r[1]) + '</td></tr>';
+        }).join('') +
+      '</table>',
+      unsubscribeUrl
+    );
+    var text = intro + '\n\n' + rows.map(function (r) { return r[0] + ': ' + r[1]; }).join('\n') +
+      '\n\n수신 거부: ' + unsubscribeUrl;
+    MailApp.sendEmail({ to: data.email, subject: subject, body: text, htmlBody: html, name: MAIL_SENDER_NAME });
+    cache.put(cooldownKey, '1', WELCOME_MAIL_COOLDOWN_SECONDS);
+    console.log('확인 메일 발송: ' + data.email);
+    return { sent: true, error: '' };
+  } catch (err) {
+    console.error('확인 메일 발송 실패 (' + data.email + '): ' + (err && err.stack || err));
+    return { sent: false, error: String(err && err.message || err) };
+  }
+}
+
+/** Trigger body: sends today's briefing to every active subscriber of this slot who hasn't received it yet. */
+function sendBriefingsForSlot_(timeId) {
+  var stamp = todayKst_() + ' ' + timeId;
+  var subscribers = withSubscriberSheet_(function (sheet) {
+    var last = sheet.getLastRow();
+    if (last < 2) return [];
+    return sheet.getRange(2, 1, last - 1, SUBSCRIBERS_HEADER.length).getValues().map(function (r, i) {
+      return { row: i + 2, email: normalizeEmail_(r[0]), interestIds: String(r[2]).split(',').filter(Boolean), timeId: String(r[4]), status: r[5], lastSent: String(r[9]) };
+    }).filter(function (s) {
+      // Leading zero may be dropped if the sheet turned '0730' into the number 730.
+      return s.email && s.status === '구독' && ('0000' + s.timeId).slice(-4) === timeId && s.lastSent !== stamp;
+    });
+  });
+  console.log(stamp + ' 브리핑 대상 ' + subscribers.length + '명');
+  if (!subscribers.length) return;
+
+  var feed = getNewsFeed(false);
+  if (!feed.news.length) console.warn('뉴스가 비어 있습니다: ' + (feed.errors || []).join(' | '));
+  var quotes = loadBriefingQuotes_();
+  var sent = 0;
+  var failed = 0;
+  for (var i = 0; i < subscribers.length; i++) {
+    var s = subscribers[i];
+    if (MailApp.getRemainingDailyQuota() < 1) {
+      console.error('메일 발송 한도 초과로 ' + (subscribers.length - i) + '명에게 보내지 못했습니다.');
+      break;
+    }
+    try {
+      sendBriefingMail_(s, feed, quotes);
+      // Record per row right away so a re-run (or a trigger that fires twice) never double-sends.
+      // Leading ' keeps Sheets from turning the stamp into a date; getValues() returns it without the quote.
+      getSubscriberSheet_().getRange(s.row, SUBSCRIBER_LAST_SENT_COL).setValue("'" + stamp);
+      sent++;
+    } catch (err) {
+      failed++;
+      console.error('브리핑 발송 실패 (' + s.email + '): ' + (err && err.stack || err));
+    }
+  }
+  console.log(stamp + ' 브리핑 발송 완료: 성공 ' + sent + ', 실패 ' + failed + ', 남은 한도 ' + MailApp.getRemainingDailyQuota());
+}
+
+function loadBriefingQuotes_() {
+  try {
+    var byCode = {};
+    getKrQuotes().quotes.forEach(function (q) { byCode[q.code] = q; });
+    return byCode;
+  } catch (err) {
+    console.warn('브리핑 시세 조회 실패: ' + err);
+    return {};
+  }
+}
+
+function sendBriefingMail_(subscriber, feed, quotes) {
+  var slot = SUBSCRIBE_TIME_SLOTS[subscriber.timeId] || '';
+  var dateLabel = Utilities.formatDate(new Date(), TIME_ZONE, 'M월 d일');
+  var ids = subscriber.interestIds.filter(function (id) { return BRIEFING_SECTIONS.hasOwnProperty(id); });
+  if (!ids.length) ids = Object.keys(BRIEFING_SECTIONS);
+  var textParts = [];
+  var sectionsHtml = ids.map(function (id) {
+    var section = BRIEFING_SECTIONS[id];
+    var items = feed.news.filter(function (n) { return n.categoryId === section.newsCategory; }).slice(0, BRIEFING_HEADLINES_PER_SECTION);
+    var quoteHtml = '';
+    var quoteText = [];
+    (section.quoteCodes || []).forEach(function (code) {
+      var q = quotes[code];
+      if (!q || q.price == null) return;
+      var color = q.change > 0 ? '#e11d48' : q.change < 0 ? '#2563eb' : '#64748b';
+      var sign = q.change > 0 ? '▲' : q.change < 0 ? '▼' : '';
+      var pct = (q.changePct > 0 ? '+' : '') + Number(q.changePct).toFixed(2) + '%';
+      quoteHtml += '<span style="display:inline-block;margin:0 14px 6px 0;font-size:13px;color:#0f172a"><b>' + esc_(q.name) + '</b> ' +
+        Number(q.price).toLocaleString('ko-KR') + '원 <span style="color:' + color + '">' + sign + ' ' + pct + '</span></span>';
+      quoteText.push(q.name + ' ' + Number(q.price).toLocaleString('ko-KR') + '원 ' + pct);
+    });
+    textParts.push('■ ' + section.title + (quoteText.length ? '\n' + quoteText.join(' / ') : '') + '\n' +
+      (items.length ? items.map(function (n) { return '- ' + n.title + ' (' + n.source + ')\n  ' + n.url; }).join('\n') : '- 오늘 수집된 기사가 없습니다.'));
+    return '<div style="padding:18px 0;border-top:1px solid #e2e8f0">' +
+      '<p style="margin:0 0 8px;font-size:15px;font-weight:700;color:#0f172a">' + esc_(section.title) + '</p>' +
+      (quoteHtml ? '<p style="margin:0 0 6px">' + quoteHtml + '</p>' : '') +
+      (items.length
+        ? '<ul style="margin:0;padding-left:18px">' + items.map(function (n) {
+            return '<li style="margin:0 0 8px;font-size:14px;line-height:1.55"><a href="' + esc_(n.url) + '" style="color:#0f172a;text-decoration:none">' + esc_(n.title) + '</a>' +
+              ' <span style="font-size:12px;color:#94a3b8">' + esc_(n.source) + '</span></li>';
+          }).join('') + '</ul>'
+        : '<p style="margin:0;font-size:13px;color:#94a3b8">오늘 수집된 기사가 없습니다.</p>') +
+    '</div>';
+  }).join('');
+  var unsubscribeUrl = buildUnsubscribeUrl(subscriber.email);
+  var subject = '[FINPULSE] ' + dateLabel + ' ' + slot + ' AI 브리핑';
+  var html = mailLayout_(dateLabel + ' · ' + slot,
+    '<p style="margin:0 0 4px;font-size:14px;line-height:1.7;color:#334155">선택하신 관심 분야의 오늘 주요 소식입니다.</p>' + sectionsHtml +
+    '<p style="margin:16px 0 0;font-size:12px;line-height:1.6;color:#94a3b8">본 메일은 투자 권유가 아니며, 시장을 짧게 이해하기 위한 정보 요약입니다. 거래 판단과 그 결과는 수신자에게 있습니다.</p>',
+    unsubscribeUrl);
+  var text = subject + '\n\n' + textParts.join('\n\n') + '\n\n전체 보기: ' + webAppUrl_() + '\n수신 거부: ' + unsubscribeUrl;
+  MailApp.sendEmail({ to: subscriber.email, subject: subject, body: text, htmlBody: html, name: MAIL_SENDER_NAME });
+}
+
+/** Shared mail frame (inline styles only: mail clients drop <style> blocks). */
+function mailLayout_(heading, bodyHtml, unsubscribeUrl) {
+  return '<div style="background:#f8fafc;padding:24px 12px;font-family:\'Pretendard\',\'Apple SD Gothic Neo\',\'Malgun Gothic\',sans-serif">' +
+    '<div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden">' +
+      '<div style="background:#2563eb;color:#ffffff;padding:22px 24px">' +
+        '<p style="margin:0;font-size:12px;font-weight:800;letter-spacing:.14em;opacity:.85">FINPULSE</p>' +
+        '<p style="margin:6px 0 0;font-size:20px;font-weight:700">1분 AI 브리핑</p>' +
+        '<p style="margin:4px 0 0;font-size:13px;opacity:.9">' + esc_(heading) + '</p>' +
+      '</div>' +
+      '<div style="padding:22px 24px">' + bodyHtml +
+        '<p style="margin:20px 0 0"><a href="' + esc_(webAppUrl_()) + '" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;font-size:14px;font-weight:700;padding:10px 18px;border-radius:10px">FINPULSE에서 시세 보기</a></p>' +
+        '<p style="margin:20px 0 0;padding-top:14px;border-top:1px solid #e2e8f0;font-size:12px;color:#64748b">더 이상 브리핑을 받지 않으려면 ' +
+          '<a href="' + esc_(unsubscribeUrl) + '" style="color:#2563eb;font-weight:700">수신 거부</a>를 눌러 주세요.</p>' +
+      '</div>' +
+    '</div>' +
+  '</div>';
+}
+
+function esc_(value) {
+  return String(value == null ? '' : value).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  });
 }
 
 /* ───────────────────────── RSS helpers ───────────────────────── */
