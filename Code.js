@@ -835,20 +835,62 @@ function sendWelcomeMail_(data, unsubscribeUrl, updated) {
   }
 }
 
+/**
+ * Active (상태 = 구독) subscribers. Read as displayed text: Sheets turns '0730' into 730 and a hand-typed '15:00'
+ * into a time value, so the 발송 시각 ID is normalised to 4 digits ('0730', '1500').
+ */
+function readActiveSubscribers_() {
+  return withSubscriberSheet_(function (sheet) {
+    var last = sheet.getLastRow();
+    if (last < 2) return [];
+    return sheet.getRange(2, 1, last - 1, SUBSCRIBERS_HEADER.length).getDisplayValues().map(function (r, i) {
+      return {
+        row: i + 2,
+        email: normalizeEmail_(r[0]),
+        interestIds: String(r[2]).split(',').map(function (id) { return id.trim(); }).filter(Boolean),
+        timeId: ('0000' + String(r[4]).replace(/\D/g, '')).slice(-4),
+        status: String(r[5]).trim(),
+        lastSent: String(r[9]).trim()
+      };
+    }).filter(function (s) {
+      if (!s.email) return false;
+      if (s.status !== '구독') {
+        console.log('제외 (상태: ' + (s.status || '빈칸') + '): ' + s.email);
+        return false;
+      }
+      return true;
+    });
+  });
+}
+
+/**
+ * Run from the editor to test: sends the briefing to every active subscriber right now, whatever their 발송 시각.
+ * Doesn't touch '최근 발송', so the scheduled mail still goes out later today.
+ */
+function sendBriefingNow() {
+  var subscribers = readActiveSubscribers_();
+  console.log('즉시 발송 대상 ' + subscribers.length + '명: ' + subscribers.map(function (s) { return s.email; }).join(', '));
+  if (!subscribers.length) return;
+  var feed = getNewsFeed(false);
+  var quotes = loadBriefingQuotes_();
+  subscribers.forEach(function (s) {
+    try {
+      sendBriefingMail_(s, feed, quotes);
+      console.log('발송 완료: ' + s.email);
+    } catch (err) {
+      console.error('발송 실패 (' + s.email + '): ' + (err && err.stack || err));
+    }
+  });
+  console.log('남은 하루 발송 한도: ' + MailApp.getRemainingDailyQuota() + '통');
+}
+
 /** Trigger body: sends today's briefing to every active subscriber of this slot who hasn't received it yet. */
 function sendBriefingsForSlot_(timeId) {
   var stamp = todayKst_() + ' ' + timeId;
-  var subscribers = withSubscriberSheet_(function (sheet) {
-    var last = sheet.getLastRow();
-    if (last < 2) return [];
-    return sheet.getRange(2, 1, last - 1, SUBSCRIBERS_HEADER.length).getValues().map(function (r, i) {
-      return { row: i + 2, email: normalizeEmail_(r[0]), interestIds: String(r[2]).split(',').filter(Boolean), timeId: String(r[4]), status: r[5], lastSent: String(r[9]) };
-    }).filter(function (s) {
-      // Leading zero may be dropped if the sheet turned '0730' into the number 730.
-      return s.email && s.status === '구독' && ('0000' + s.timeId).slice(-4) === timeId && s.lastSent !== stamp;
-    });
-  });
-  console.log(stamp + ' 브리핑 대상 ' + subscribers.length + '명');
+  var all = readActiveSubscribers_();
+  var subscribers = all.filter(function (s) { return s.timeId === timeId && s.lastSent !== stamp; });
+  console.log(stamp + ' 브리핑 대상 ' + subscribers.length + '명 (구독 중 ' + all.length + '명, 발송 시각 ' +
+    all.map(function (s) { return s.timeId; }).join(',') + ')');
   if (!subscribers.length) return;
 
   var feed = getNewsFeed(false);
@@ -888,7 +930,8 @@ function loadBriefingQuotes_() {
 }
 
 function sendBriefingMail_(subscriber, feed, quotes) {
-  var slot = SUBSCRIBE_TIME_SLOTS[subscriber.timeId] || '';
+  var tid = String(subscriber.timeId || '');
+  var slot = SUBSCRIBE_TIME_SLOTS[tid] || (tid.length === 4 ? tid.slice(0, 2) + ':' + tid.slice(2) : '');
   var dateLabel = Utilities.formatDate(new Date(), TIME_ZONE, 'M월 d일');
   var ids = subscriber.interestIds.filter(function (id) { return BRIEFING_SECTIONS.hasOwnProperty(id); });
   if (!ids.length) ids = Object.keys(BRIEFING_SECTIONS);
