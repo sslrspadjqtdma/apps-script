@@ -258,7 +258,18 @@
     #chart-host { width: 100%; height: 460px; }
     @media (min-width: 640px) { #chart-host { height: 540px; } }
     @media (min-width: 1024px) { #chart-host { height: 600px; } }
-    #chart-host .tradingview-widget-container, #chart-host .tradingview-widget-container__widget { height: 100%; width: 100%; }
+    /* KRX symbols render a Lightweight Charts panel (Naver data) inside the same fixed-height #chart-host. */
+    #chart-host.kr-mode { overflow: hidden; }
+    .kr-up { color: #e11d48; }
+    .kr-down { color: #2563eb; }
+    .kr-flat { color: #64748b; }
+    .kr-table th { font-size: 11px; font-weight: 700; color: #64748b; padding: 0.55rem 0.75rem; text-align: right; white-space: nowrap; background: #f8fafc; }
+    .kr-table td { padding: 0.6rem 0.75rem; text-align: right; white-space: nowrap; border-top: 1px solid #f1f5f9; }
+    .kr-table th:first-child, .kr-table td:first-child { text-align: left; }
+    .kr-table tbody tr:hover { background: #f8fafc; }
+    .kr-name { appearance: none; border: 0; background: transparent; padding: 0; cursor: pointer; text-align: left; font: inherit; }
+    .kr-name:hover .kr-name-text, .kr-name:focus-visible .kr-name-text { color: var(--blue); text-decoration: underline; }
+    #chart-host .tradingview-widget-container,#chart-host .tradingview-widget-container__widget { height: 100%; width: 100%; }
     #chart-host iframe { width: 100% !important; height: 100% !important; }
     .quote-slot { min-height: 108px; }
     .tape { min-height: 46px; background: #fff; border-bottom: 1px solid var(--line); }
@@ -444,6 +455,8 @@
             <button class="tab" type="button" role="tab" data-tab="etf" aria-selected="false">핵심 ETF (QQQ·SPY·SOXX)</button>
             <button class="tab" type="button" role="tab" data-tab="mega" aria-selected="false">미국 빅테크</button>
             <button class="tab" type="button" role="tab" data-tab="quantum" aria-selected="false">양자컴퓨터</button>
+            <button class="tab" type="button" role="tab" data-tab="kr" aria-selected="false">국내 대표주</button>
+            <button class="tab" type="button" role="tab" data-tab="us" aria-selected="false">미국 대표주</button>
           </div>
           <div id="chart-pills" class="flex gap-2 overflow-x-auto scroll py-3" role="group" aria-label="종목 선택"></div>
         </div>
@@ -483,13 +496,33 @@
     </section>
 
     <section class="card overflow-hidden" aria-labelledby="board-title">
-      <div class="px-4 sm:px-5 py-4 border-b border-line flex flex-wrap items-end justify-between gap-2">
-        <div>
-          <h2 id="board-title" class="text-base font-bold">핵심 기업 · 테마 시세</h2>
-          <p class="mt-1 text-xs text-slate-500">빅테크, 양자컴퓨터, 대표 ETF를 탭으로 나눠 봅니다.</p>
-        </div>
+      <div class="px-4 sm:px-5 pt-4 border-b border-line">
+        <h2 id="board-title" class="text-base font-bold">핵심 기업 · 테마 시세</h2>
+        <p class="mt-1 text-xs text-slate-500">국내·미국 대표주, 빅테크, 양자컴퓨터, 대표 ETF를 탭으로 나눠 봅니다.</p>
+        <div id="board-tabs" class="mt-3 flex gap-4 overflow-x-auto scroll" role="tablist" aria-label="시세 분류"></div>
       </div>
-      <div id="tv-board" style="height:520px"></div>
+      <!-- 국내 대표주: TradingView 위젯이 KRX를 지원하지 않아 네이버 증권 시세로 직접 그립니다. -->
+      <div id="board-kr" role="tabpanel" aria-labelledby="board-tab-kr">
+        <div class="px-4 sm:px-5 py-2.5 flex items-center justify-between gap-2 border-b border-line">
+          <p id="kr-status" class="text-xs text-slate-500">시세를 불러오고 있습니다.</p>
+          <button id="kr-refresh" class="btn btn-ghost !px-2 !py-1.5" type="button" aria-label="국내 시세 새로고침">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M20 12a8 8 0 1 1-2.2-5.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+              <path d="M20 4v5h-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+        </div>
+        <div class="overflow-x-auto scroll">
+          <table class="kr-table w-full text-sm">
+            <thead>
+              <tr><th scope="col">종목</th><th scope="col">현재가</th><th scope="col">전일 대비</th><th scope="col">등락률</th><th scope="col">거래량</th><th scope="col">시가총액</th></tr>
+            </thead>
+            <tbody id="kr-rows" class="font-num"></tbody>
+          </table>
+        </div>
+        <p class="px-4 sm:px-5 py-2.5 border-t border-line text-[11px] text-slate-400">시세: 네이버 증권 · 1분마다 갱신 · 종목명을 누르면 위 차트에서 봅니다.</p>
+      </div>
+      <div id="tv-board" role="tabpanel" style="height:520px" hidden></div>
     </section>
 
     <section id="subscribe" class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
@@ -608,6 +641,44 @@
           { tv: 'NYSE:IONQ', name: '아이온큐', short: 'IONQ', keywords: ['아이온큐', 'ionq', '양자'] },
           { tv: 'NASDAQ:RGTI', name: '리게티', short: 'RGTI', keywords: ['리게티', 'rigetti', 'rgti', '양자'] },
           { tv: 'NASDAQ:QUBT', name: '퀀텀컴퓨팅', short: 'QUBT', keywords: ['퀀텀', 'qubt', '양자', 'quantum'] }
+        ]
+      },
+      {
+        // KRX market-cap leaders, from tradingview.com/markets/stocks-korea/market-movers-large-cap (2026-12).
+        id: 'kr',
+        label: '국내 대표주',
+        symbols: [
+          { tv: 'KRX:005930', name: '삼성전자', short: '005930', keywords: ['삼성', '삼전', 'samsung', '반도체', '코스피'] },
+          { tv: 'KRX:000660', name: 'SK하이닉스', short: '000660', keywords: ['하이닉스', '하닉', 'hynix', 'sk', '반도체', 'hbm'] },
+          { tv: 'KRX:402340', name: 'SK스퀘어', short: '402340', keywords: ['sk스퀘어', '스퀘어', 'sk square'] },
+          { tv: 'KRX:373220', name: 'LG에너지솔루션', short: '373220', keywords: ['lg엔솔', '엔솔', '2차전지', '배터리', 'lg'] },
+          { tv: 'KRX:207940', name: '삼성바이오로직스', short: '207940', keywords: ['삼바', '삼성바이오', '바이오'] },
+          { tv: 'KRX:005380', name: '현대차', short: '005380', keywords: ['현대차', '현대자동차', 'hyundai', '자동차'] },
+          { tv: 'KRX:009150', name: '삼성전기', short: '009150', keywords: ['삼성전기', 'mlcc'] },
+          { tv: 'KRX:105560', name: 'KB금융', short: '105560', keywords: ['kb', '국민은행', '금융', '은행'] },
+          { tv: 'KRX:068270', name: '셀트리온', short: '068270', keywords: ['셀트리온', 'celltrion', '바이오'] },
+          { tv: 'KRX:000270', name: '기아', short: '000270', keywords: ['기아', 'kia', '자동차'] },
+          { tv: 'KRX:006400', name: '삼성SDI', short: '006400', keywords: ['sdi', '2차전지', '배터리'] },
+          { tv: 'KRX:012450', name: '한화에어로스페이스', short: '012450', keywords: ['한화에어로', '한화', '방산', '우주'] }
+        ]
+      },
+      {
+        // US market-cap leaders not already in the 빅테크 tab (AAPL·NVDA·GOOGL·TSLA), from
+        // tradingview.com/markets/stocks-usa/market-movers-large-cap (2026-12).
+        id: 'us',
+        label: '미국 대표주',
+        symbols: [
+          { tv: 'NASDAQ:MSFT', name: '마이크로소프트', short: 'MSFT', keywords: ['마소', '마이크로소프트', 'microsoft', 'msft'] },
+          { tv: 'NASDAQ:AMZN', name: '아마존', short: 'AMZN', keywords: ['아마존', 'amazon', 'amzn'] },
+          { tv: 'NASDAQ:SPCX', name: '스페이스X', short: 'SPCX', keywords: ['스페이스x', '스페이스엑스', 'spacex', 'spcx', '우주'] },
+          { tv: 'NASDAQ:META', name: '메타', short: 'META', keywords: ['메타', '페이스북', 'meta', 'facebook'] },
+          { tv: 'NASDAQ:AVGO', name: '브로드컴', short: 'AVGO', keywords: ['브로드컴', 'broadcom', 'avgo', '반도체'] },
+          { tv: 'NASDAQ:ANT', name: '앤트로픽', short: 'ANT', keywords: ['앤트로픽', 'anthropic', 'ant', 'ai'] },
+          { tv: 'NYSE:LLY', name: '일라이 릴리', short: 'LLY', keywords: ['릴리', '일라이릴리', 'lilly', 'lly', '제약'] },
+          { tv: 'NYSE:BRK.B', name: '버크셔 해서웨이', short: 'BRK.B', keywords: ['버크셔', '버핏', 'berkshire', 'brk'] },
+          { tv: 'NASDAQ:WMT', name: '월마트', short: 'WMT', keywords: ['월마트', 'walmart', 'wmt'] },
+          { tv: 'NASDAQ:MU', name: '마이크론', short: 'MU', keywords: ['마이크론', 'micron', 'mu', '메모리', '반도체'] },
+          { tv: 'NYSE:JPM', name: 'JP모건', short: 'JPM', keywords: ['제이피모건', 'jp모건', 'jpmorgan', 'jpm', '은행'] }
         ]
       }
     ];
@@ -867,7 +938,10 @@
           { proName: 'AMEX:SPY', title: 'SPY' },
           { proName: 'AMEX:DIA', title: 'DIA' },
           { proName: 'NASDAQ:SOXX', title: 'SOXX' },
+          { proName: 'KRX:005930', title: '삼성전자' },
+          { proName: 'KRX:000660', title: 'SK하이닉스' },
           { proName: 'NASDAQ:NVDA', title: '엔비디아' },
+          { proName: 'NASDAQ:MSFT', title: '마이크로소프트' },
           { proName: 'NASDAQ:AAPL', title: '애플' },
           { proName: 'NASDAQ:GOOGL', title: '알파벳' },
           { proName: 'NASDAQ:TSLA', title: '테슬라' },
@@ -893,42 +967,67 @@
         });
       });
 
-      mountTvWidget(document.getElementById('tv-board'), 'market-quotes', {
+    }
+
+    /* ───── 핵심 기업 · 테마 시세: one card, tabs. 'kr' is our Naver table; the rest are TradingView market-quotes. ───── */
+
+    const tvRows = (symbols) => symbols.map((s) => ({ name: s.tv, displayName: s.name }));
+    const BOARD_GROUPS = [
+      { id: 'kr', label: '국내 대표주' },
+      {
+        id: 'us',
+        label: '미국 대표주',
+        symbols: tvRows(TABS.find((tab) => tab.id === 'mega').symbols.concat(TABS.find((tab) => tab.id === 'us').symbols))
+      },
+      {
+        id: 'mega',
+        label: '빅테크',
+        symbols: [
+          { name: 'NASDAQ:AAPL', displayName: '애플' },
+          { name: 'NASDAQ:GOOGL', displayName: '알파벳' },
+          { name: 'NASDAQ:TSLA', displayName: '테슬라' },
+          { name: 'NASDAQ:NVDA', displayName: '엔비디아' },
+          { name: 'NASDAQ:MSFT', displayName: '마이크로소프트' },
+          { name: 'NASDAQ:AMZN', displayName: '아마존' },
+          { name: 'NASDAQ:META', displayName: '메타' }
+        ]
+      },
+      { id: 'quantum', label: '양자컴퓨터', symbols: tvRows(TABS.find((tab) => tab.id === 'quantum').symbols) },
+      {
+        id: 'etf',
+        label: 'ETF · 반도체',
+        symbols: [
+          { name: 'NASDAQ:QQQ', displayName: 'QQQ' },
+          { name: 'AMEX:SPY', displayName: 'SPY' },
+          { name: 'AMEX:DIA', displayName: 'DIA' },
+          { name: 'NASDAQ:SOXX', displayName: 'SOXX' },
+          { name: 'NASDAQ:TQQQ', displayName: 'TQQQ' }
+        ]
+      }
+    ];
+    let boardGroup = 'kr';
+
+    function renderBoard() {
+      document.getElementById('board-tabs').innerHTML = BOARD_GROUPS.map((group) => (
+        '<button class="tab" type="button" role="tab" id="board-tab-' + group.id + '" data-board="' + group.id + '" aria-selected="' + (group.id === boardGroup ? 'true' : 'false') + '">' + esc(group.label) + '</button>'
+      )).join('');
+      const group = BOARD_GROUPS.find((item) => item.id === boardGroup) || BOARD_GROUPS[0];
+      const krPanel = document.getElementById('board-kr');
+      const tvPanel = document.getElementById('tv-board');
+      krPanel.hidden = group.id !== 'kr';
+      tvPanel.hidden = group.id === 'kr';
+      if (group.id === 'kr') {
+        tvPanel.replaceChildren();
+        return;
+      }
+      tvPanel.setAttribute('aria-labelledby', 'board-tab-' + group.id);
+      // Rows are ~36px; size the widget to its group so short groups don't leave a tall empty box.
+      const height = Math.min(520, 110 + group.symbols.length * 37);
+      tvPanel.style.height = height + 'px';
+      mountTvWidget(tvPanel, 'market-quotes', {
         width: '100%',
-        height: 520,
-        symbolsGroups: [
-          {
-            name: '글로벌 빅테크 대기업',
-            originalName: '글로벌 빅테크 대기업',
-            symbols: [
-              { name: 'NASDAQ:AAPL', displayName: '애플' },
-              { name: 'NASDAQ:GOOGL', displayName: '알파벳' },
-              { name: 'NASDAQ:TSLA', displayName: '테슬라' },
-              { name: 'NASDAQ:NVDA', displayName: '엔비디아' },
-              { name: 'NASDAQ:MSFT', displayName: '마이크로소프트' },
-              { name: 'NASDAQ:AMZN', displayName: '아마존' }
-            ]
-          },
-          {
-            name: '양자컴퓨터 혁신 기업',
-            originalName: '양자컴퓨터 혁신 기업',
-            symbols: [
-              { name: 'NYSE:IONQ', displayName: '아이온큐' },
-              { name: 'NASDAQ:RGTI', displayName: '리게티' },
-              { name: 'NASDAQ:QUBT', displayName: '퀀텀컴퓨팅' }
-            ]
-          },
-          {
-            name: '대표 지수 ETF & 반도체',
-            originalName: '대표 지수 ETF & 반도체',
-            symbols: [
-              { name: 'NASDAQ:QQQ', displayName: 'QQQ' },
-              { name: 'AMEX:SPY', displayName: 'SPY' },
-              { name: 'AMEX:DIA', displayName: 'DIA' },
-              { name: 'NASDAQ:SOXX', displayName: 'SOXX' }
-            ]
-          }
-        ],
+        height,
+        symbolsGroups: [{ name: group.label, originalName: group.label, symbols: group.symbols }],
         showSymbolLogo: true,
         isTransparent: false,
         colorTheme: 'light',
@@ -938,7 +1037,342 @@
 
     const wideChart = window.matchMedia('(min-width: 640px)');
 
+    /* ───── 국내 대표주: TradingView 대신 네이버 증권 시세(Code.js getKrQuotes)와 차트 이미지 ───── */
+
+    // `bars` = how many bars are visible at first; the rest is reachable by dragging / zooming out.
+    const KR_CHART_PERIODS = [
+      { id: 'day', label: '일봉', path: 'candle/day', bars: 120 },
+      { id: 'week', label: '주봉', path: 'candle/week', bars: 104 },
+      { id: 'month', label: '월봉', path: 'candle/month', bars: 120 }
+    ];
+    const KR_MA = [
+      { len: 5, color: '#16a34a' },
+      { len: 20, color: '#dc2626' },
+      { len: 60, color: '#f59e0b' },
+      { len: 120, color: '#8b5cf6' }
+    ];
+    // TradingView's open-source chart library (same pan/zoom feel as the TradingView widgets), loaded on first use.
+    const LWC_SRC = 'https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js';
+    let lwcPromise = null;
+    let krChart = null;
+    let krChartToken = 0;
+    const krChartData = {};
+    const KR_REFRESH_MS = 60 * 1000;
+    let krChartPeriod = 'day';
+    let krQuotes = {};
+    let krMeta = { loaded: false, error: '', updatedAt: '' };
+    let krLoading = false;
+    let krRetries = 0;
+
+    function krCode(tv) {
+      return String(tv).startsWith('KRX:') ? String(tv).slice(4) : '';
+    }
+    function naverStockUrl(code) {
+      return 'https://finance.naver.com/item/main.naver?code=' + encodeURIComponent(code);
+    }
+    function tradingViewKrUrl(code) {
+      return 'https://kr.tradingview.com/symbols/KRX-' + encodeURIComponent(code) + '/';
+    }
+    function krDirClass(change) {
+      return change > 0 ? 'kr-up' : change < 0 ? 'kr-down' : 'kr-flat';
+    }
+    function fmtNum(value) {
+      return value == null ? '–' : Number(value).toLocaleString('ko-KR');
+    }
+    function fmtSigned(value, digits) {
+      if (value == null) return '–';
+      const sign = value > 0 ? '▲ ' : value < 0 ? '▼ ' : '';
+      return sign + Math.abs(value).toLocaleString('ko-KR', { minimumFractionDigits: digits || 0, maximumFractionDigits: digits || 0 });
+    }
+    function fmtMarketCap(value) {
+      if (!value) return '–';
+      const jo = value / 1e12;
+      return jo >= 1 ? jo.toLocaleString('ko-KR', { maximumFractionDigits: 1 }) + '조' : Math.round(value / 1e8).toLocaleString('ko-KR') + '억';
+    }
+
+    // Fallback when the live quote call fails: last two daily bars from the chart data (up to 5 min old).
+    function krQuoteFromChart(code) {
+      const hit = krChartData[code + ':day'];
+      const bars = hit && hit.data.bars;
+      if (!bars || bars.length < 2) return null;
+      const last = bars[bars.length - 1];
+      const prev = bars[bars.length - 2];
+      return { price: last[4], change: last[4] - prev[4], changePct: prev[4] ? ((last[4] - prev[4]) / prev[4]) * 100 : 0, fromChart: true };
+    }
+
+    function krQuoteLine(code) {
+      const q = krQuotes[code] || krQuoteFromChart(code);
+      if (!q) {
+        return '<span class="text-sm text-slate-400">' + (krMeta.error ? '실시간 시세를 불러오지 못했습니다 · 자동으로 다시 시도합니다' : '시세 불러오는 중…') + '</span>';
+      }
+      const cls = krDirClass(q.change);
+      return '<span class="text-2xl font-bold">' + esc(fmtNum(q.price)) + '</span><span class="ml-1 text-xs text-slate-500">KRW</span>' +
+        '<span class="ml-2 text-sm font-semibold ' + cls + '">' + esc(fmtSigned(q.change)) + ' (' + esc(fmtSigned(q.changePct, 2)) + '%)</span>' +
+        (q.fromChart ? '<span class="ml-2 text-[11px] text-slate-400">일봉 기준 · 실시간 시세 재시도 중</span>' : '');
+    }
+
+    function updateKrChartQuote() {
+      const code = krCode(activeSymbol);
+      const line = document.getElementById('kr-chart-quote');
+      if (code && line) line.innerHTML = krQuoteLine(code);
+    }
+
+    function loadLightweightCharts() {
+      if (window.LightweightCharts) return Promise.resolve(window.LightweightCharts);
+      if (!lwcPromise) {
+        lwcPromise = new Promise((resolve, reject) => {
+          const script = document.createElement('script');
+          script.src = LWC_SRC;
+          script.onload = () => (window.LightweightCharts ? resolve(window.LightweightCharts) : reject(new Error('차트 라이브러리 로드 실패')));
+          script.onerror = () => { lwcPromise = null; reject(new Error('차트 라이브러리 로드 실패')); };
+          document.head.appendChild(script);
+        });
+      }
+      return lwcPromise;
+    }
+
+    function loadKrChart(code, timeframe) {
+      const key = code + ':' + timeframe;
+      const hit = krChartData[key];
+      if (hit && Date.now() - hit.at < 5 * 60 * 1000) return Promise.resolve(hit.data);
+      let request;
+      if (hasGoogleScriptRun()) {
+        request = new Promise((resolve, reject) => {
+          google.script.run.withSuccessHandler(resolve).withFailureHandler(reject).getKrChart(code, timeframe);
+        });
+      } else if (!isGasConfigured()) {
+        return Promise.reject(new Error('웹앱이 연결되지 않았습니다.'));
+      } else {
+        request = fetch(GAS_WEB_APP_URL + '?action=getKrChart&code=' + encodeURIComponent(code) + '&tf=' + encodeURIComponent(timeframe), { cache: 'no-store' })
+          .then((response) => {
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            return response.text();
+          })
+          .then((text) => JSON.parse(text));
+      }
+      return request.then((data) => {
+        if (!data || data.status !== 'success' || !Array.isArray(data.bars) || !data.bars.length) {
+          throw new Error((data && data.message) || '차트 데이터가 비어 있습니다.');
+        }
+        krChartData[key] = { at: Date.now(), data };
+        return data;
+      });
+    }
+
+    function destroyKrChart() {
+      if (krChart) {
+        krChart.remove();
+        krChart = null;
+      }
+      krChartToken++;
+    }
+
+    function movingAverage(bars, len) {
+      const out = [];
+      let sum = 0;
+      bars.forEach((bar, i) => {
+        sum += bar[4];
+        if (i >= len) sum -= bars[i - len][4];
+        if (i >= len - 1) out.push({ time: bar[0], value: sum / len });
+      });
+      return out;
+    }
+
+    function krLegendHtml(bar, prevClose, maValues) {
+      if (!bar) return '';
+      const cls = krDirClass(prevClose == null ? 0 : bar[4] - prevClose);
+      const pct = prevClose ? ((bar[4] - prevClose) / prevClose) * 100 : null;
+      return '<span class="text-slate-500">' + esc(bar[0]) + '</span>' +
+        ' <span class="text-slate-400">시</span> <span class="' + cls + '">' + fmtNum(bar[1]) + '</span>' +
+        ' <span class="text-slate-400">고</span> <span class="' + cls + '">' + fmtNum(bar[2]) + '</span>' +
+        ' <span class="text-slate-400">저</span> <span class="' + cls + '">' + fmtNum(bar[3]) + '</span>' +
+        ' <span class="text-slate-400">종</span> <span class="font-semibold ' + cls + '">' + fmtNum(bar[4]) + '</span>' +
+        (pct == null ? '' : ' <span class="' + cls + '">(' + (pct > 0 ? '+' : '') + pct.toFixed(2) + '%)</span>') +
+        ' <span class="text-slate-400">거래량</span> ' + fmtNum(bar[5]) +
+        '<br>' + KR_MA.map((ma, i) => '<span style="color:' + ma.color + '">MA' + ma.len + ' ' + (maValues[i] == null ? '–' : fmtNum(Math.round(maValues[i]))) + '</span>').join(' ');
+    }
+
+    function drawKrChart(LWC, canvas, legend, data, period) {
+      const bars = data.bars;
+      const chart = LWC.createChart(canvas, {
+        autoSize: true,
+        layout: { background: { color: '#ffffff' }, textColor: '#475569', fontFamily: 'Inter, "Pretendard Variable", sans-serif' },
+        grid: { vertLines: { color: 'rgba(226, 232, 240, 0.65)' }, horzLines: { color: 'rgba(226, 232, 240, 0.65)' } },
+        crosshair: { mode: LWC.CrosshairMode.Normal },
+        rightPriceScale: { borderColor: '#e2e8f0', scaleMargins: { top: 0.18, bottom: 0.25 } },
+        timeScale: { borderColor: '#e2e8f0', rightOffset: 3 },
+        localization: { locale: 'ko-KR', priceFormatter: (price) => Math.round(price).toLocaleString('ko-KR') }
+      });
+      // Korean convention: 상승 빨강, 하락 파랑.
+      const candles = chart.addCandlestickSeries({
+        upColor: '#e11d48', downColor: '#2563eb', borderUpColor: '#e11d48', borderDownColor: '#2563eb',
+        wickUpColor: '#e11d48', wickDownColor: '#2563eb',
+        priceFormat: { type: 'price', precision: 0, minMove: 1 }
+      });
+      candles.setData(bars.map((b) => ({ time: b[0], open: b[1], high: b[2], low: b[3], close: b[4] })));
+      const volume = chart.addHistogramSeries({ priceScaleId: 'vol', priceFormat: { type: 'volume' }, lastValueVisible: false, priceLineVisible: false });
+      chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } });
+      volume.setData(bars.map((b, i) => ({
+        time: b[0],
+        value: b[5],
+        color: i && b[4] < bars[i - 1][4] ? 'rgba(37, 99, 235, 0.35)' : 'rgba(225, 29, 72, 0.35)'
+      })));
+      const maSeries = KR_MA.map((ma) => {
+        const series = chart.addLineSeries({ color: ma.color, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+        const points = movingAverage(bars, ma.len);
+        series.setData(points);
+        return { series, byTime: new Map(points.map((p) => [p.time, p.value])) };
+      });
+      const indexByTime = new Map(bars.map((b, i) => [b[0], i]));
+      const showLegend = (i) => {
+        const bar = bars[i];
+        legend.innerHTML = krLegendHtml(bar, i > 0 ? bars[i - 1][4] : null, maSeries.map((ma) => ma.byTime.get(bar[0])));
+      };
+      showLegend(bars.length - 1);
+      chart.subscribeCrosshairMove((param) => {
+        const i = param.time != null ? indexByTime.get(typeof param.time === 'string' ? param.time : LWC.isBusinessDay(param.time)
+          ? param.time.year + '-' + String(param.time.month).padStart(2, '0') + '-' + String(param.time.day).padStart(2, '0') : '') : undefined;
+        showLegend(i == null ? bars.length - 1 : i);
+      });
+      chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, bars.length - period.bars), to: bars.length + 2 });
+      return chart;
+    }
+
+    // Static Naver image, used only when the interactive data can't be loaded (e.g. web app not redeployed yet).
+    function showKrChartImage(canvas, code, period, name, reason) {
+      const src = 'https://ssl.pstatic.net/imgfinance/chart/item/' + period.path + '/' + code + '.png?t=' + Math.floor(Date.now() / 300000);
+      canvas.innerHTML =
+        '<div class="h-full flex flex-col items-center justify-center gap-2 p-3">' +
+          '<img class="max-w-full max-h-[85%] object-contain" src="' + esc(src) + '" alt="' + esc(name + ' ' + period.label + ' 차트') + '" referrerpolicy="no-referrer">' +
+          '<p class="text-[11px] text-slate-400 text-center">' + esc(reason) + ' 정적 차트를 대신 보여 드립니다.</p>' +
+        '</div>';
+    }
+
+    function renderKrChart(tv) {
+      destroyKrChart();
+      const token = krChartToken;
+      const host = document.getElementById('chart-host');
+      const code = krCode(tv);
+      const symbol = findSymbol(tv) || { name: code };
+      const period = KR_CHART_PERIODS.find((item) => item.id === krChartPeriod) || KR_CHART_PERIODS[0];
+      host.classList.add('kr-mode');
+      host.innerHTML =
+        '<div class="h-full flex flex-col">' +
+          '<div class="px-4 sm:px-5 pt-3 pb-2 flex flex-wrap items-end justify-between gap-2">' +
+            '<div>' +
+              '<p class="text-sm font-bold">' + esc(symbol.name) + ' <span class="font-num text-xs font-medium text-slate-400">' + esc(code) + ' · KRX</span></p>' +
+              '<p id="kr-chart-quote" class="mt-0.5 font-num">' + krQuoteLine(code) + '</p>' +
+            '</div>' +
+            '<div class="flex gap-1.5" role="group" aria-label="차트 주기">' +
+              KR_CHART_PERIODS.map((item) => '<button type="button" class="pill" data-kr-period="' + item.id + '" aria-pressed="' + (item.id === period.id ? 'true' : 'false') + '">' + item.label + '</button>').join('') +
+            '</div>' +
+          '</div>' +
+          '<div class="relative flex-1 min-h-0 border-t border-line">' +
+            '<div id="kr-chart-legend" class="pointer-events-none absolute left-3 top-2 z-10 font-num text-[11px] leading-5 bg-white/80 rounded px-1"></div>' +
+            '<div id="kr-chart-canvas" class="absolute inset-0"><p class="h-full grid place-items-center text-sm text-slate-400">차트를 불러오는 중…</p></div>' +
+          '</div>' +
+          '<div class="px-4 sm:px-5 py-2 border-t border-line flex flex-wrap items-center justify-between gap-2">' +
+            '<p class="text-[11px] text-slate-400">시세: 네이버 증권 · 휠로 확대/축소, 드래그로 이동</p>' +
+            '<div class="flex gap-3 text-xs font-semibold">' +
+              '<a class="text-[#2563eb] hover:underline" data-ext-link href="' + esc(naverStockUrl(code)) + '" target="_blank" rel="noopener noreferrer">네이버 증권 ↗</a>' +
+              '<a class="text-[#2563eb] hover:underline" data-ext-link href="' + esc(tradingViewKrUrl(code)) + '" target="_blank" rel="noopener noreferrer">TradingView ↗</a>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+      const canvas = document.getElementById('kr-chart-canvas');
+      const legend = document.getElementById('kr-chart-legend');
+      Promise.all([loadLightweightCharts(), loadKrChart(code, period.id)])
+        .then(([LWC, data]) => {
+          if (token !== krChartToken) return; // user already switched symbol/period
+          canvas.innerHTML = '';
+          krChart = drawKrChart(LWC, canvas, legend, data, period);
+          if (!krQuotes[code]) {
+            // No live quote yet: fill the header from daily bars (also fetched when viewing 주봉/월봉).
+            loadKrChart(code, 'day').then(() => { if (token === krChartToken) updateKrChartQuote(); }).catch(() => {});
+          }
+        })
+        .catch((error) => {
+          if (token !== krChartToken) return;
+          const reason = error instanceof SyntaxError
+            ? '웹앱에 국내 차트 기능이 아직 배포되지 않아'
+            : '인터랙티브 차트를 불러오지 못해 (' + (error.message || error) + ')';
+          showKrChartImage(canvas, code, period, symbol.name, reason);
+        });
+    }
+
+    function renderKrTable() {
+      const symbols = TABS.find((tab) => tab.id === 'kr').symbols;
+      document.getElementById('kr-rows').innerHTML = symbols.map((symbol) => {
+        const code = krCode(symbol.tv);
+        const q = krQuotes[code];
+        const cls = q ? krDirClass(q.change) : 'kr-flat';
+        return '<tr>' +
+          '<td><button type="button" class="kr-name" data-symbol="' + esc(symbol.tv) + '"><span class="kr-name-text block font-sans text-sm font-semibold">' + esc(symbol.name) + '</span><span class="text-[11px] text-slate-400">' + esc(code) + '</span></button></td>' +
+          '<td class="font-semibold">' + esc(q ? fmtNum(q.price) : '–') + '</td>' +
+          '<td class="' + cls + '">' + esc(q ? fmtSigned(q.change) : '–') + '</td>' +
+          '<td class="font-semibold ' + cls + '">' + esc(q ? fmtSigned(q.changePct, 2) + '%' : '–') + '</td>' +
+          '<td class="text-slate-600">' + esc(q ? fmtNum(q.volume) : '–') + '</td>' +
+          '<td class="text-slate-600">' + esc(q ? fmtMarketCap(q.marketValue) : '–') + '</td>' +
+        '</tr>';
+      }).join('');
+      const status = document.getElementById('kr-status');
+      if (krMeta.error && !krMeta.loaded) status.textContent = '시세를 불러오지 못했습니다: ' + krMeta.error;
+      else if (krMeta.loaded) status.textContent = '업데이트 ' + formatNewsTime(krMeta.updatedAt) + (krMeta.error ? ' · 최근 갱신 실패, 이전 시세 표시 중' : '');
+      updateKrChartQuote();
+    }
+
+    function loadKrQuotes() {
+      if (hasGoogleScriptRun()) {
+        return new Promise((resolve, reject) => {
+          google.script.run.withSuccessHandler(resolve).withFailureHandler(reject).getKrQuotes();
+        });
+      }
+      if (!isGasConfigured()) return Promise.resolve(null);
+      return fetch(GAS_WEB_APP_URL + '?action=getKrQuotes&_=' + Date.now(), { method: 'GET', cache: 'no-store' })
+        .then((response) => {
+          if (!response.ok) throw new Error('HTTP ' + response.status);
+          return response.text();
+        })
+        .then((text) => JSON.parse(text));
+    }
+
+    async function refreshKrQuotes() {
+      if (krLoading) return;
+      krLoading = true;
+      const button = document.getElementById('kr-refresh');
+      button.disabled = true;
+      try {
+        const data = await loadKrQuotes();
+        if (!data) throw new Error('웹앱이 연결되지 않아 국내 시세를 표시할 수 없습니다.');
+        if (data.status !== 'success' || !Array.isArray(data.quotes)) throw new Error(data.message || '시세 형식이 올바르지 않습니다.');
+        if (!data.quotes.length) throw new Error('네이버 증권이 빈 시세를 돌려주었습니다.');
+        krQuotes = Object.fromEntries(data.quotes.map((q) => [q.code, q]));
+        krMeta = { loaded: true, error: '', updatedAt: data.updatedAt || new Date().toISOString() };
+        krRetries = 0;
+      } catch (error) {
+        // A deployment without getKrQuotes answers with the HTML page, so JSON.parse fails here.
+        krMeta.error = error instanceof SyntaxError
+          ? '웹앱에 국내 시세 기능이 아직 배포되지 않았습니다. Code.js를 다시 배포하면 표시됩니다.'
+          : String((error && error.message) || error || '알 수 없는 오류');
+        // Retry soon (15 s, 30 s, 45 s) instead of waiting for the next minute tick, which also stops after 20:00.
+        if (krRetries < 3) {
+          krRetries++;
+          setTimeout(refreshKrQuotes, 15000 * krRetries);
+        }
+      } finally {
+        krLoading = false;
+        button.disabled = false;
+        renderKrTable();
+      }
+    }
+
     function renderAdvancedChart(tv) {
+      if (krCode(tv)) {
+        renderKrChart(tv);
+        return;
+      }
+      destroyKrChart();
+      document.getElementById('chart-host').classList.remove('kr-mode');
       mountTvWidget(document.getElementById('chart-host'), 'advanced-chart', {
         autosize: true,
         symbol: tv,
@@ -1443,6 +1877,37 @@
       focusSymbol(pill.dataset.symbol, { scroll: false });
     });
 
+    // KRX chart panel: period buttons, and external links via window.open so the Apps Script sandbox can't swallow them.
+    document.getElementById('chart-host').addEventListener('click', (event) => {
+      const periodButton = event.target.closest('[data-kr-period]');
+      if (periodButton) {
+        krChartPeriod = periodButton.dataset.krPeriod;
+        renderKrChart(activeSymbol);
+        return;
+      }
+      const link = event.target.closest('a[data-ext-link]');
+      if (!link || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      window.open(link.href, '_blank', 'noopener,noreferrer');
+    });
+
+    document.getElementById('kr-rows').addEventListener('click', (event) => {
+      const button = event.target.closest('[data-symbol]');
+      if (button) focusSymbol(button.dataset.symbol);
+    });
+    document.getElementById('kr-refresh').addEventListener('click', refreshKrQuotes);
+    document.getElementById('board-tabs').addEventListener('click', (event) => {
+      const tab = event.target.closest('[data-board]');
+      if (!tab || tab.dataset.board === boardGroup) return;
+      boardGroup = tab.dataset.board;
+      renderBoard();
+    });
+    // Poll only while Korean trading (incl. pre/after-market, 08:00–20:00 KST weekdays) can move prices.
+    setInterval(() => {
+      const seoul = clockParts('Asia/Seoul');
+      if (!document.hidden && !seoul.weekend && seoul.mins >= 8 * 60 && seoul.mins < 20 * 60) refreshKrQuotes();
+    }, KR_REFRESH_MS);
+
     document.getElementById('quote-grid').addEventListener('click', (event) => {
       const button = event.target.closest('[data-open-symbol]');
       if (!button) return;
@@ -1581,8 +2046,11 @@
     renderClock();
     setInterval(renderClock, 30000);
     fetchCrawledNewsFromGAS();
+    renderKrTable();
+    refreshKrQuotes();
 
     renderStaticWidgets();
+    renderBoard();
     // Rebuild the chart when crossing the phone/tablet breakpoint so its toolbars match the new width.
     wideChart.addEventListener('change', () => renderAdvancedChart(activeSymbol));
 

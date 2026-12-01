@@ -3,6 +3,8 @@
  *  - GET (no action)            : serves index.html
  *  - GET ?action=getFeed         : Google News RSS → JSON (cached per KST day, 30 min)
  *  - GET ?action=getFeed&refresh=true : ignores cache and re-collects immediately
+ *  - GET ?action=getKrQuotes     : 국내 대표주 시세 (네이버 증권 → JSON, cached 60 s)
+ *  - GET ?action=getKrChart&code=005930&tf=day|week|month : 국내 종목 OHLCV (cached 5 min)
  *  - POST {email, interestIds, timeId, consent}        : subscribe (saved to the "FINPULSE 구독자" sheet)
  *  - POST {action:'unsubscribe', email}                : unsubscribe
  */
@@ -38,6 +40,24 @@ function doGet(e) {
       feed = { status: 'error', message: String(err && err.message || err) };
     }
     return ContentService.createTextOutput(JSON.stringify(feed)).setMimeType(ContentService.MimeType.JSON);
+  }
+  if (params.action === 'getKrQuotes') {
+    var quotes;
+    try {
+      quotes = getKrQuotes();
+    } catch (err) {
+      quotes = { status: 'error', message: String(err && err.message || err) };
+    }
+    return ContentService.createTextOutput(JSON.stringify(quotes)).setMimeType(ContentService.MimeType.JSON);
+  }
+  if (params.action === 'getKrChart') {
+    var chart;
+    try {
+      chart = getKrChart(params.code, params.tf);
+    } catch (err) {
+      chart = { status: 'error', message: String(err && err.message || err) };
+    }
+    return ContentService.createTextOutput(JSON.stringify(chart)).setMimeType(ContentService.MimeType.JSON);
   }
   return HtmlService.createHtmlOutputFromFile('index')
     .setTitle('FINPULSE · 1분 AI 시황 브리핑')
@@ -208,6 +228,102 @@ function collectNews_() {
     news: news,
     errors: errors
   };
+}
+
+/* ───────────────────────── 국내 대표주 시세 (네이버 증권) ───────────────────────── */
+
+// TradingView widgets don't carry KRX data ("TradingView에서만 제공되는 심볼"), and Naver's quote API has no CORS,
+// so the page gets Korean quotes through here. Must match the 'kr' tab symbols in index.html.
+var KR_STOCK_CODES = ['005930', '000660', '402340', '373220', '207940', '005380', '009150', '105560', '068270', '000270', '006400', '012450'];
+var KR_QUOTES_CACHE_KEY = 'krQuotes:v1';
+var KR_QUOTES_CACHE_SECONDS = 60;
+// Naver's endpoints are meant for its own pages; a matching Referer makes rejected requests less likely.
+var NAVER_HEADERS_ = { Referer: 'https://finance.naver.com/' };
+
+/** Current quotes for KR_STOCK_CODES. Also callable via google.script.run.getKrQuotes(). Cached 60 s for all visitors. */
+function getKrQuotes() {
+  var cache = CacheService.getScriptCache();
+  var cached = cache.get(KR_QUOTES_CACHE_KEY);
+  if (cached) {
+    var hit = JSON.parse(cached);
+    hit.cached = true;
+    return hit;
+  }
+  var res = UrlFetchApp.fetch('https://polling.finance.naver.com/api/realtime/domestic/stock/' + KR_STOCK_CODES.join(','), {
+    muteHttpExceptions: true,
+    headers: NAVER_HEADERS_
+  });
+  if (res.getResponseCode() !== 200) throw new Error('국내 시세를 불러오지 못했습니다 (HTTP ' + res.getResponseCode() + ').');
+  var body = JSON.parse(res.getContentText('UTF-8'));
+  var quotes = (body.datas || []).map(function (d) {
+    return {
+      code: d.itemCode,
+      name: d.stockName,
+      price: toNumber_(d.closePriceRaw),
+      change: toNumber_(d.compareToPreviousClosePriceRaw),
+      changePct: toNumber_(d.fluctuationsRatioRaw),
+      open: toNumber_(d.openPriceRaw),
+      high: toNumber_(d.highPriceRaw),
+      low: toNumber_(d.lowPriceRaw),
+      volume: toNumber_(d.accumulatedTradingVolumeRaw),
+      marketValue: toNumber_(d.marketValueFullRaw),
+      marketStatus: d.marketStatus || '',
+      tradedAt: d.localTradedAt || ''
+    };
+  });
+  var result = { status: 'success', updatedAt: new Date().toISOString(), quotes: quotes };
+  try {
+    cache.put(KR_QUOTES_CACHE_KEY, JSON.stringify(result), KR_QUOTES_CACHE_SECONDS);
+  } catch (err) {
+    console.warn('KR quotes cache put failed: ' + err);
+  }
+  result.cached = false;
+  return result;
+}
+
+// Bars per request for each period (일봉 ≈ 2년, 주봉 ≈ 6년, 월봉 = 20년).
+var KR_CHART_TIMEFRAMES = { day: 500, week: 300, month: 240 };
+var KR_CHART_CACHE_SECONDS = 300;
+
+/**
+ * OHLCV bars for one KR_STOCK_CODES stock, oldest first: [['2026-12-01', open, high, low, close, volume], ...].
+ * Also callable via google.script.run.getKrChart(code, timeframe). Cached 5 min per stock and period.
+ */
+function getKrChart(code, timeframe) {
+  code = String(code || '');
+  timeframe = String(timeframe || 'day');
+  if (KR_STOCK_CODES.indexOf(code) === -1) throw new Error('지원하지 않는 국내 종목입니다: ' + code);
+  if (!KR_CHART_TIMEFRAMES.hasOwnProperty(timeframe)) throw new Error('지원하지 않는 차트 주기입니다: ' + timeframe);
+  var cache = CacheService.getScriptCache();
+  var key = 'krChart:v1:' + code + ':' + timeframe;
+  var cached = cache.get(key);
+  if (cached) return JSON.parse(cached);
+  var url = 'https://fchart.stock.naver.com/sise.nhn?symbol=' + code + '&timeframe=' + timeframe +
+    '&count=' + KR_CHART_TIMEFRAMES[timeframe] + '&requestType=0';
+  var res = UrlFetchApp.fetch(url, { muteHttpExceptions: true, headers: NAVER_HEADERS_ });
+  if (res.getResponseCode() !== 200) throw new Error('국내 차트를 불러오지 못했습니다 (HTTP ' + res.getResponseCode() + ').');
+  var xml = res.getContentText('EUC-KR');
+  var bars = [];
+  var re = /data="([^"]+)"/g;
+  var m;
+  while ((m = re.exec(xml))) {
+    var p = m[1].split('|');
+    var o = toNumber_(p[1]), h = toNumber_(p[2]), l = toNumber_(p[3]), c = toNumber_(p[4]);
+    if (!/^\d{8}$/.test(p[0]) || o == null || h == null || l == null || c == null) continue;
+    bars.push([p[0].slice(0, 4) + '-' + p[0].slice(4, 6) + '-' + p[0].slice(6, 8), o, h, l, c, toNumber_(p[5]) || 0]);
+  }
+  var result = { status: 'success', code: code, timeframe: timeframe, bars: bars };
+  try {
+    cache.put(key, JSON.stringify(result), KR_CHART_CACHE_SECONDS);
+  } catch (err) {
+    console.warn('KR chart cache put failed: ' + err);
+  }
+  return result;
+}
+
+function toNumber_(value) {
+  var n = Number(String(value == null ? '' : value).replace(/,/g, ''));
+  return isNaN(n) ? null : n;
 }
 
 /* ───────────────────────── Subscriptions (POST) ───────────────────────── */
