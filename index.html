@@ -289,12 +289,16 @@
     .kr-up { color: #e11d48; }
     .kr-down { color: #2563eb; }
     .kr-flat { color: #64748b; }
-    .kr-table th { font-size: 11px; font-weight: 700; color: #64748b; padding: 0.55rem 0.75rem; text-align: right; white-space: nowrap; background: #f8fafc; }
-    .kr-table td { padding: 0.6rem 0.75rem; text-align: right; white-space: nowrap; border-top: 1px solid #f1f5f9; }
-    .kr-table th:first-child, .kr-table td:first-child { text-align: left; }
-    .kr-table tbody tr:hover { background: #f8fafc; }
-    .kr-name { appearance: none; border: 0; background: transparent; padding: 0; cursor: pointer; text-align: left; font: inherit; }
-    .kr-name:hover .kr-name-text, .kr-name:focus-visible .kr-name-text { color: var(--blue); text-decoration: underline; }
+    /* 국내주식 table styled like the TradingView market-quotes widget used in the 미국주식 / ETF tabs. */
+    .kr-table { color: #131722; font-family: -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, "Pretendard Variable", sans-serif; font-size: 14px; }
+    .kr-table th { font-size: 13px; font-weight: 400; color: #787b86; padding: 0 12px; height: 54px; text-align: right; white-space: nowrap; border-bottom: 1px solid #e0e3eb; }
+    .kr-table td { padding: 0 12px; height: 36px; text-align: right; white-space: nowrap; border-bottom: 1px solid #f0f3fa; }
+    .kr-table th:first-child, .kr-table td:first-child { text-align: left; padding-left: 8px; }
+    .kr-table tbody tr { cursor: pointer; }
+    .kr-table tbody tr:hover { background: #f0f3fa; }
+    .kr-name { display: inline-flex; align-items: center; gap: 8px; color: #131722; }
+    .kr-name:hover .kr-name-text, .kr-name:focus-visible .kr-name-text { color: #2962ff; }
+    .kr-logo { width: 18px; height: 18px; border-radius: 50%; display: inline-grid; place-items: center; background: #e0e3eb; color: #131722; font-size: 10px; font-weight: 700; flex: none; }
     #chart-host .tradingview-widget-container,#chart-host .tradingview-widget-container__widget { height: 100%; width: 100%; }
     #chart-host iframe { width: 100% !important; height: 100% !important; }
     .quote-slot { min-height: 108px; }
@@ -524,13 +528,21 @@
     <section class="card overflow-hidden" aria-labelledby="board-title">
       <div class="px-4 sm:px-5 pt-4 border-b border-line">
         <h2 id="board-title" class="text-base font-bold">핵심 기업 · 테마 시세</h2>
-        <p class="mt-1 text-xs text-slate-500">국내·미국 대표주, 빅테크, 양자컴퓨터, 대표 ETF를 탭으로 나눠 봅니다.</p>
+        <p class="mt-1 text-xs text-slate-500">국내주식, 미국주식, ETF를 탭으로 나눠 봅니다. 종목을 누르면 국내는 네이버 증권, 미국·ETF는 TradingView 종목 페이지로 이동합니다.</p>
         <div id="board-tabs" class="mt-3 flex gap-4 overflow-x-auto scroll" role="tablist" aria-label="시세 분류"></div>
       </div>
       <!-- 국내 대표주: TradingView 위젯이 KRX를 지원하지 않아 네이버 증권 시세로 직접 그립니다. -->
       <div id="board-kr" role="tabpanel" aria-labelledby="board-tab-kr">
-        <div class="px-4 sm:px-5 py-2.5 flex items-center justify-between gap-2 border-b border-line">
-          <p id="kr-status" class="text-xs text-slate-500">시세를 불러오고 있습니다.</p>
+        <div class="overflow-x-auto scroll">
+          <table class="kr-table w-full">
+            <thead>
+              <tr><th scope="col">이름</th><th scope="col">값</th><th scope="col">변화</th><th scope="col">변동%</th><th scope="col">열기</th><th scope="col">높음</th><th scope="col">낮음</th><th scope="col">이전</th></tr>
+            </thead>
+            <tbody id="kr-rows" class="font-num"></tbody>
+          </table>
+        </div>
+        <div class="px-2 py-2 flex items-center justify-between gap-2">
+          <p id="kr-status" class="text-[11px] text-slate-400">시세를 불러오고 있습니다.</p>
           <button id="kr-refresh" class="btn btn-ghost !px-2 !py-1.5" type="button" aria-label="국내 시세 새로고침">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <path d="M20 12a8 8 0 1 1-2.2-5.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
@@ -538,15 +550,6 @@
             </svg>
           </button>
         </div>
-        <div class="overflow-x-auto scroll">
-          <table class="kr-table w-full text-sm">
-            <thead>
-              <tr><th scope="col">종목</th><th scope="col">현재가</th><th scope="col">전일 대비</th><th scope="col">등락률</th><th scope="col">거래량</th><th scope="col">시가총액</th></tr>
-            </thead>
-            <tbody id="kr-rows" class="font-num"></tbody>
-          </table>
-        </div>
-        <p class="px-4 sm:px-5 py-2.5 border-t border-line text-[11px] text-slate-400">시세: 네이버 증권 · 1분마다 갱신 · 종목명을 누르면 위 차트에서 봅니다.</p>
       </div>
       <div id="tv-board" role="tabpanel" style="height:520px" hidden></div>
     </section>
@@ -997,29 +1000,15 @@
 
     const tvRows = (symbols) => symbols.map((s) => ({ name: s.tv, displayName: s.name }));
     const BOARD_GROUPS = [
-      { id: 'kr', label: '국내 대표주' },
+      { id: 'kr', label: '국내주식' },
       {
         id: 'us',
-        label: '미국 대표주',
+        label: '미국주식',
         symbols: tvRows(TABS.find((tab) => tab.id === 'mega').symbols.concat(TABS.find((tab) => tab.id === 'us').symbols))
       },
       {
-        id: 'mega',
-        label: '빅테크',
-        symbols: [
-          { name: 'NASDAQ:AAPL', displayName: '애플' },
-          { name: 'NASDAQ:GOOGL', displayName: '알파벳' },
-          { name: 'NASDAQ:TSLA', displayName: '테슬라' },
-          { name: 'NASDAQ:NVDA', displayName: '엔비디아' },
-          { name: 'NASDAQ:MSFT', displayName: '마이크로소프트' },
-          { name: 'NASDAQ:AMZN', displayName: '아마존' },
-          { name: 'NASDAQ:META', displayName: '메타' }
-        ]
-      },
-      { id: 'quantum', label: '양자컴퓨터', symbols: tvRows(TABS.find((tab) => tab.id === 'quantum').symbols) },
-      {
         id: 'etf',
-        label: 'ETF · 반도체',
+        label: 'ETF',
         symbols: [
           { name: 'NASDAQ:QQQ', displayName: 'QQQ' },
           { name: 'AMEX:SPY', displayName: 'SPY' },
@@ -1094,8 +1083,9 @@
       { id: 'sma60', label: 'SMA 60', len: 60, color: '#ff9800' },
       { id: 'sma120', label: 'SMA 120', len: 120, color: '#9c27b0' }
     ];
-    const KR_UP = '#089981';
-    const KR_DOWN = '#f23645';
+    // Korean convention: 상승 빨강, 하락 파랑 (same colours as the quote table).
+    const KR_UP = '#e11d48';
+    const KR_DOWN = '#2563eb';
     const KR_ICONS = {
       cross: '<path d="M14 4v20M4 14h20"/>',
       trend: '<path d="M7 21L21 7"/><circle cx="6" cy="22" r="2"/><circle cx="22" cy="6" r="2"/>',
@@ -1140,7 +1130,7 @@
       return String(tv).startsWith('KRX:') ? String(tv).slice(4) : '';
     }
     function naverStockUrl(code) {
-      return 'https://finance.naver.com/item/main.naver?code=' + encodeURIComponent(code);
+      return 'https://stock.naver.com/domestic/stock/' + encodeURIComponent(code) + '/price';
     }
     function krDirClass(change) {
       return change > 0 ? 'kr-up' : change < 0 ? 'kr-down' : 'kr-flat';
@@ -1352,7 +1342,7 @@
       if (krShowVolume) {
         const volume = chart.addHistogramSeries({ priceScaleId: 'vol', priceFormat: { type: 'volume' }, lastValueVisible: false, priceLineVisible: false });
         chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
-        volume.setData(bars.map((b) => ({ time: b[0], value: b[5], color: b[4] >= b[1] ? 'rgba(8, 153, 129, 0.45)' : 'rgba(242, 54, 69, 0.45)' })));
+        volume.setData(bars.map((b) => ({ time: b[0], value: b[5], color: b[4] >= b[1] ? 'rgba(225, 29, 72, 0.4)' : 'rgba(37, 99, 235, 0.4)' })));
       }
       const indicators = KR_INDICATORS.filter((ind) => krIndicatorsOn.has(ind.id)).map((ind) => {
         const series = chart.addLineSeries({ color: ind.color, lineWidth: 1, priceLineVisible: false, crosshairMarkerVisible: false, priceFormat });
@@ -1611,13 +1601,18 @@
         const code = krCode(symbol.tv);
         const q = krQuotes[code];
         const cls = q ? krDirClass(q.change) : 'kr-flat';
+        // Same columns and number style as the TradingView market-quotes widget (negative with a minus, no ▲▼).
+        const signed = (v, digits) => (v < 0 ? '−' : '') + Math.abs(v).toLocaleString('ko-KR', { minimumFractionDigits: digits || 0, maximumFractionDigits: digits || 0 });
         return '<tr>' +
-          '<td><button type="button" class="kr-name" data-symbol="' + esc(symbol.tv) + '"><span class="kr-name-text block font-sans text-sm font-semibold">' + esc(symbol.name) + '</span><span class="text-[11px] text-slate-400">' + esc(code) + '</span></button></td>' +
-          '<td class="font-semibold">' + esc(q ? fmtNum(q.price) : '–') + '</td>' +
-          '<td class="' + cls + '">' + esc(q ? fmtSigned(q.change) : '–') + '</td>' +
-          '<td class="font-semibold ' + cls + '">' + esc(q ? fmtSigned(q.changePct, 2) + '%' : '–') + '</td>' +
-          '<td class="text-slate-600">' + esc(q ? fmtNum(q.volume) : '–') + '</td>' +
-          '<td class="text-slate-600">' + esc(q ? fmtMarketCap(q.marketValue) : '–') + '</td>' +
+          '<td><a class="kr-name" data-ext-link href="' + esc(naverStockUrl(code)) + '" target="_blank" rel="noopener noreferrer" title="' + esc(symbol.name + ' · 네이버 증권에서 보기') + '">' +
+            '<span class="kr-logo">' + esc(symbol.name.charAt(0)) + '</span><span class="kr-name-text">' + esc(symbol.name) + '</span></a></td>' +
+          '<td>' + esc(q ? fmtNum(q.price) : '–') + '</td>' +
+          '<td class="' + cls + '">' + esc(q ? signed(q.change) : '–') + '</td>' +
+          '<td class="' + cls + '">' + esc(q ? signed(q.changePct, 2) + '%' : '–') + '</td>' +
+          '<td>' + esc(q ? fmtNum(q.open) : '–') + '</td>' +
+          '<td>' + esc(q ? fmtNum(q.high) : '–') + '</td>' +
+          '<td>' + esc(q ? fmtNum(q.low) : '–') + '</td>' +
+          '<td>' + esc(q && q.price != null && q.change != null ? fmtNum(q.price - q.change) : '–') + '</td>' +
         '</tr>';
       }).join('');
       const status = document.getElementById('kr-status');
@@ -2195,9 +2190,14 @@
       if (event.key === 'Escape' && krTool !== 'cross') setKrTool('cross');
     });
 
+    // 국내주식 rows open Naver Finance in a new tab (window.open so the Apps Script sandbox can't swallow the link).
+    // The whole row is clickable, not just the name.
     document.getElementById('kr-rows').addEventListener('click', (event) => {
-      const button = event.target.closest('[data-symbol]');
-      if (button) focusSymbol(button.dataset.symbol);
+      const row = event.target.closest('tr');
+      const link = event.target.closest('a[data-ext-link]') || (row && row.querySelector('a[data-ext-link]'));
+      if (!link || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      window.open(link.href, '_blank', 'noopener,noreferrer');
     });
     document.getElementById('kr-refresh').addEventListener('click', refreshKrQuotes);
     document.getElementById('board-tabs').addEventListener('click', (event) => {
